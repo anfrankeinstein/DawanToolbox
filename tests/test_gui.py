@@ -141,6 +141,78 @@ def test_extreme_size_control_round_trips_into_current_settings(
     assert "短边 720" in window.summary_label.text()
 
 
+def test_compression_combination_profiles_apply_and_switch_to_custom(
+    qtbot, monkeypatch
+) -> None:
+    monkeypatch.setattr(gui_module, "load_settings", lambda: AppSettings())
+    monkeypatch.setattr(gui_module, "save_settings", lambda _settings: None)
+    monkeypatch.setattr(gui_module, "find_toolchain", lambda _path="": ready_toolchain())
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitUntil(lambda: window.toolchain.ready, timeout=3000)
+    assert window.profile_combo.count() == 4
+    assert [window.profile_combo.itemText(index) for index in range(4)] == [
+        "均衡",
+        "极致",
+        "高兼容",
+        "高级自定义",
+    ]
+
+    window.profile_combo.setCurrentIndex(window.profile_combo.findData("extreme"))
+    settings = window.current_compression_settings()
+    assert settings.profile_id == "extreme"
+    assert settings.encoder == "libsvtav1"
+    assert settings.quality == 32
+    assert settings.preset == "6"
+    assert settings.audio_mode == "aac"
+    assert settings.audio_bitrate_kbps == 128
+    assert settings.extreme_size is True
+    assert settings.min_saving_percent == 10.0
+
+    window.profile_combo.setCurrentIndex(window.profile_combo.findData("compatible"))
+    settings = window.current_compression_settings()
+    assert settings.encoder == "libx264"
+    assert settings.quality == 23
+    assert settings.audio_mode == "aac"
+    assert settings.container == "mp4"
+
+    window.profile_combo.setCurrentIndex(window.profile_combo.findData("balanced"))
+    settings = window.current_compression_settings()
+    assert settings.encoder == "libx265"
+    assert settings.quality == 26
+    assert settings.audio_mode == "auto"
+    assert settings.container == "auto"
+
+    window.quality_spin.setValue(31)
+    assert window.profile_combo.currentData() == "custom"
+    assert window.advanced_group.isChecked()
+
+
+def test_preset_descriptions_and_manual_argument_validation(qtbot, monkeypatch) -> None:
+    monkeypatch.setattr(gui_module, "load_settings", lambda: AppSettings())
+    monkeypatch.setattr(gui_module, "save_settings", lambda _settings: None)
+    monkeypatch.setattr(gui_module, "find_toolchain", lambda _path="": ready_toolchain())
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitUntil(lambda: window.toolchain.ready, timeout=3000)
+
+    medium_description = window.preset_description_label.text()
+    slow_index = window.preset_combo.findData("slow")
+    window.preset_combo.setCurrentIndex(slow_index)
+    assert window.preset_description_label.text() != medium_description
+    assert "更慢" in window.preset_description_label.text()
+
+    window.manual_args_edit.setText("-g 240 -tune film")
+    assert "校验通过" in window.manual_args_status_label.text()
+    assert window.current_compression_settings().manual_ffmpeg_args == "-g 240 -tune film"
+    window.manual_args_edit.setText("-i evil.mp4")
+    assert "参数无效" in window.manual_args_status_label.text()
+    _settings, errors = window._preflight([])
+    assert errors and "附加 FFmpeg 参数无效" in errors[0]
+
+
 def test_main_window_has_three_media_tool_tabs(qtbot, monkeypatch) -> None:
     monkeypatch.setattr(gui_module, "load_settings", lambda: AppSettings())
     monkeypatch.setattr(gui_module, "save_settings", lambda _settings: None)

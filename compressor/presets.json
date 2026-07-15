@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "combination_presets": [
+    {
+      "id": "balanced",
+      "name": "均衡",
+      "description": "H.265 CPU 编码，保留原帧率和分辨率；兼顾画质、体积与兼容性，适合作为日常默认。",
+      "settings": {
+        "encoder": "libx265",
+        "quality": 26,
+        "preset": "medium",
+        "audio_mode": "auto",
+        "audio_bitrate_kbps": 160,
+        "container": "auto",
+        "max_dimension": 0,
+        "extreme_size": false,
+        "min_saving_percent": 5.0
+      }
+    },
+    {
+      "id": "extreme",
+      "name": "极致",
+      "description": "AV1 10-bit CPU 编码，帧率上限 30、短边上限 720、AAC 128 kbps；体积优先但编码较慢。",
+      "settings": {
+        "encoder": "libsvtav1",
+        "quality": 32,
+        "preset": "6",
+        "audio_mode": "aac",
+        "audio_bitrate_kbps": 128,
+        "container": "auto",
+        "max_dimension": 0,
+        "extreme_size": true,
+        "min_saving_percent": 10.0
+      }
+    },
+    {
+      "id": "compatible",
+      "name": "高兼容",
+      "description": "H.264 + AAC + MP4，保留原帧率和分辨率；适合旧设备、电视和网页播放。",
+      "settings": {
+        "encoder": "libx264",
+        "quality": 23,
+        "preset": "medium",
+        "audio_mode": "aac",
+        "audio_bitrate_kbps": 160,
+        "container": "mp4",
+        "max_dimension": 0,
+        "extreme_size": false,
+        "min_saving_percent": 5.0
+      }
+    },
+    {
+      "id": "custom",
+      "name": "高级自定义",
+      "description": "自由组合编码器、质量、速度、音频、容器和尺寸，并可添加经过安全校验的 FFmpeg 参数。",
+      "settings": null
+    }
+  ],
+  "encoder_preset_groups": [
+    {
+      "encoders": ["libx264", "libx265"],
+      "items": [
+        {"value": "ultrafast", "description": "速度最快、压缩率最低，适合快速预览。"},
+        {"value": "superfast", "description": "非常快，体积通常比 ultrafast 更小。"},
+        {"value": "veryfast", "description": "快速编码，适合批量处理和较弱 CPU。"},
+        {"value": "faster", "description": "偏重速度，比 veryfast 有更好的压缩率。"},
+        {"value": "fast", "description": "速度与压缩率之间的偏快选择。"},
+        {"value": "medium", "description": "默认均衡档，兼顾速度、画质和压缩率。"},
+        {"value": "slow", "description": "编码更慢，通常能在相同画质下进一步减小体积。"},
+        {"value": "slower", "description": "高压缩率档，适合不在意耗时的归档。"},
+        {"value": "veryslow", "description": "最慢档，压缩收益相对 slow/slower 可能有限。"}
+      ]
+    },
+    {
+      "encoders": ["libsvtav1"],
+      "items": [
+        {"value": "0", "description": "最慢、压缩率最高，适合小片段精细归档。"},
+        {"value": "1", "description": "极慢，接近最高压缩效率。"},
+        {"value": "2", "description": "非常慢，画质与体积优先。"},
+        {"value": "3", "description": "很慢，适合离线高质量编码。"},
+        {"value": "4", "description": "偏慢，压缩效率优秀。"},
+        {"value": "5", "description": "较慢，适合高质量归档。"},
+        {"value": "6", "description": "默认均衡档，兼顾 AV1 压缩率与可接受的 CPU 耗时。"},
+        {"value": "7", "description": "偏快，牺牲少量压缩率换取速度。"},
+        {"value": "8", "description": "较快，适合普通批量任务。"},
+        {"value": "9", "description": "快速，体积通常略大。"},
+        {"value": "10", "description": "很快，适合预览或性能有限的机器。"},
+        {"value": "11", "description": "非常快，压缩效率明显降低。"},
+        {"value": "12", "description": "极速测试档，适合验证流程。"},
+        {"value": "13", "description": "最快档，主要用于兼容性和命令测试。"}
+      ]
+    },
+    {
+      "encoders": ["hevc_nvenc", "h264_nvenc"],
+      "items": [
+        {"value": "p1", "description": "GPU 最快档，画质和压缩率最低。"},
+        {"value": "p2", "description": "极速档，适合实时性优先。"},
+        {"value": "p3", "description": "快速档，适合大批量处理。"},
+        {"value": "p4", "description": "偏快的均衡档。"},
+        {"value": "p5", "description": "默认高质量均衡档。"},
+        {"value": "p6", "description": "较慢，进一步提高质量和压缩率。"},
+        {"value": "p7", "description": "GPU 最慢档，优先质量和压缩率。"}
+      ]
+    }
+  ],
+  "manual_arguments": [
+    {"option": "-g", "takes_value": true, "value_hint": "帧数", "description": "最大关键帧间隔，例如 -g 240。"},
+    {"option": "-keyint_min", "takes_value": true, "value_hint": "帧数", "description": "最小关键帧间隔。"},
+    {"option": "-bf", "takes_value": true, "value_hint": "数量", "description": "连续 B 帧数量。"},
+    {"option": "-refs", "takes_value": true, "value_hint": "数量", "description": "参考帧数量。"},
+    {"option": "-sc_threshold", "takes_value": true, "value_hint": "整数", "description": "场景切换检测阈值。"},
+    {"option": "-tune", "takes_value": true, "value_hint": "名称", "description": "编码器调优模式，例如 film、animation 或 grain。"},
+    {"option": "-profile:v", "takes_value": true, "value_hint": "名称", "description": "视频编码 profile。"},
+    {"option": "-level:v", "takes_value": true, "value_hint": "等级", "description": "视频编码 level。"},
+    {"option": "-threads", "takes_value": true, "value_hint": "数量", "description": "编码线程数；0 通常表示自动。"},
+    {"option": "-maxrate", "takes_value": true, "value_hint": "码率", "description": "码率峰值，例如 4M。"},
+    {"option": "-bufsize", "takes_value": true, "value_hint": "大小", "description": "码率控制缓冲区，例如 8M。"},
+    {"option": "-x264-params", "takes_value": true, "value_hint": "键值串", "description": "传递 libx264 私有参数。"},
+    {"option": "-x265-params", "takes_value": true, "value_hint": "键值串", "description": "传递 libx265 私有参数。"},
+    {"option": "-svtav1-params", "takes_value": true, "value_hint": "键值串", "description": "传递 SVT-AV1 私有参数。"},
+    {"option": "-metadata", "takes_value": true, "value_hint": "键=值", "description": "设置全局元数据；含空格的值需要双引号。"},
+    {"option": "-metadata:s:v:0", "takes_value": true, "value_hint": "键=值", "description": "设置主视频流元数据。"},
+    {"option": "-color_range", "takes_value": true, "value_hint": "范围", "description": "设置色彩范围，例如 tv 或 pc。"},
+    {"option": "-colorspace", "takes_value": true, "value_hint": "名称", "description": "设置输出色彩空间。"},
+    {"option": "-color_trc", "takes_value": true, "value_hint": "名称", "description": "设置输出传递特性。"},
+    {"option": "-color_primaries", "takes_value": true, "value_hint": "名称", "description": "设置输出色彩原色。"},
+    {"option": "-movflags", "takes_value": true, "value_hint": "标志", "description": "追加 MP4/MOV 标志，例如 +use_metadata_tags。"}
+  ]
+}

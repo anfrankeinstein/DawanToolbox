@@ -162,6 +162,8 @@ class CompressionSettings:
     max_dimension: int = 0
     extreme_size: bool = False
     min_saving_percent: float = 5.0
+    profile_id: str = "balanced"
+    manual_ffmpeg_args: str = ""
 
 
 @dataclass(slots=True)
@@ -184,7 +186,7 @@ class AudioMergeSettings:
 
 @dataclass(slots=True)
 class AppSettings:
-    version: int = 3
+    version: int = 4
     last_directory: str = ""
     ffmpeg_dir: str = ""
     compression: CompressionSettings = field(default_factory=CompressionSettings)

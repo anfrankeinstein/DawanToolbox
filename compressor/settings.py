@@ -15,10 +15,11 @@ from .models import (
     DEFAULT_TARGET_BITRATES_KBPS,
     SuitabilityRules,
 )
+from .presets import CUSTOM_PROFILE_ID, load_preset_catalog
 
 
 SETTINGS_PATH = Path(__file__).resolve().parents[1] / "settings.json"
-SETTINGS_VERSION = 3
+SETTINGS_VERSION = 4
 SUPPORTED_ENCODERS = tuple(DEFAULT_QUALITIES)
 SUPPORTED_AUDIO_MODES = {"auto", "copy", "aac"}
 SUPPORTED_CONTAINERS = {"auto", "keep", "mp4", "mkv"}
@@ -65,6 +66,15 @@ def app_settings_from_dict(data: dict[str, Any]) -> AppSettings:
     )
     if container not in SUPPORTED_CONTAINERS:
         container = defaults.compression.container
+    profile_default = CUSTOM_PROFILE_ID if compression_data else defaults.compression.profile_id
+    profile_id = _safe_string(compression_data.get("profile_id"), profile_default)
+    if load_preset_catalog().combination(profile_id) is None:
+        profile_id = profile_default
+    manual_ffmpeg_args = _safe_string(
+        compression_data.get("manual_ffmpeg_args")
+    )[:2000]
+    if manual_ffmpeg_args.strip():
+        profile_id = CUSTOM_PROFILE_ID
 
     compression = CompressionSettings(
         encoder=encoder,
@@ -84,6 +94,8 @@ def app_settings_from_dict(data: dict[str, Any]) -> AppSettings:
         min_saving_percent=_bounded_float(
             compression_data.get("min_saving_percent"), 5.0, 0.0, 95.0
         ),
+        profile_id=profile_id,
+        manual_ffmpeg_args=manual_ffmpeg_args,
     )
 
     suitability_data = data.get("suitability")
@@ -187,6 +199,8 @@ def app_settings_to_dict(settings: AppSettings) -> dict[str, Any]:
             "max_dimension": settings.compression.max_dimension,
             "extreme_size": settings.compression.extreme_size,
             "min_saving_percent": settings.compression.min_saving_percent,
+            "profile_id": settings.compression.profile_id,
+            "manual_ffmpeg_args": settings.compression.manual_ffmpeg_args,
         },
         "extraction": {
             "track_number": settings.extraction.track_number,

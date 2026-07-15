@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import threading
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -84,6 +84,13 @@ from .models import (
     Toolchain,
 )
 from .probe import ProbeCancelled, ProbeError, probe_file, probe_media, scan_video_files
+from .presets import (
+    CUSTOM_PROFILE_ID,
+    CombinationPreset,
+    PresetCatalogError,
+    load_preset_catalog,
+    parse_manual_arguments,
+)
 from .settings import load_settings, save_settings
 from .suitability import assess_suitability
 from .tools import find_toolchain
@@ -97,19 +104,6 @@ ENCODER_LABELS = {
     "hevc_nvenc": "H.265 / NVENC（GPU）",
     "h264_nvenc": "H.264 / NVENC（GPU）",
 }
-SOFTWARE_PRESET_ORDER = (
-    "ultrafast",
-    "superfast",
-    "veryfast",
-    "faster",
-    "fast",
-    "medium",
-    "slow",
-    "slower",
-    "veryslow",
-)
-SVT_AV1_PRESET_ORDER = tuple(str(number) for number in range(14))
-NVENC_PRESET_ORDER = tuple(f"p{number}" for number in range(1, 8))
 VIDEO_FILE_FILTER = "视频文件 (*.mp4 *.mkv *.mov *.m4v *.avi *.wmv *.flv *.webm *.ts *.mts *.m2ts);;所有文件 (*)"
 AUDIO_FILE_FILTER = "音频文件 (*.mp3 *.m4a *.aac *.flac *.wav *.ogg *.opus *.wma *.mka);;所有文件 (*)"
 
@@ -720,6 +714,9 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.settings = load_settings()
+        self.preset_catalog = load_preset_catalog()
+        self._synchronizing_controls = True
+        self._controls_loaded = False
         self.toolchain = Toolchain(None, None, error="正在检查 FFmpeg…")
         self.dependency_worker: DependencyWorker | None = None
         self.scan_worker: ScanWorker | None = None
@@ -734,6 +731,13 @@ class MainWindow(QMainWindow):
         self.model = MediaTableModel(self)
         self._build_ui()
         self._load_controls()
+        self._synchronizing_controls = False
+        self._controls_loaded = True
+        self._update_preset_description()
+        self._update_manual_arguments_status()
+        self._update_summary()
+        if self.preset_catalog.warning:
+            self.append_log(self.preset_catalog.warning)
         self._sync_buttons()
         QTimer.singleShot(0, self.check_dependencies)
 
@@ -812,6 +816,21 @@ class MainWindow(QMainWindow):
         self.table.setMinimumHeight(320)
         root.addWidget(self.table, 1)
 
+        self.profile_group = QGroupBox("组合预设")
+        profile_layout = QGridLayout(self.profile_group)
+        self.profile_combo = QComboBox()
+        for profile in self.preset_catalog.combinations:
+            self.profile_combo.addItem(profile.name, profile.identifier)
+        self.profile_combo.currentIndexChanged.connect(self._profile_changed)
+        self.profile_description_label = QLabel()
+        self.profile_description_label.setWordWrap(True)
+        self.profile_description_label.setStyleSheet("color: #555;")
+        profile_layout.addWidget(QLabel("方案"), 0, 0)
+        profile_layout.addWidget(self.profile_combo, 0, 1)
+        profile_layout.addWidget(self.profile_description_label, 0, 2, 1, 4)
+        profile_layout.setColumnStretch(2, 1)
+        root.addWidget(self.profile_group)
+
         self.parameters_group = QGroupBox("压缩参数")
         parameter_layout = QGridLayout(self.parameters_group)
         self.encoder_combo = QComboBox()
@@ -821,7 +840,7 @@ class MainWindow(QMainWindow):
         self.quality_spin.setRange(18, 35)
         self.quality_spin.valueChanged.connect(self.parameters_changed)
         self.preset_combo = QComboBox()
-        self.preset_combo.currentIndexChanged.connect(self.parameters_changed)
+        self.preset_combo.currentIndexChanged.connect(self._preset_changed)
         self.audio_combo = QComboBox()
         for label, value in (("自动", "auto"), ("复制", "copy"), ("AAC", "aac")):
             self.audio_combo.addItem(label, value)
@@ -874,10 +893,41 @@ class MainWindow(QMainWindow):
             parameter_layout.addWidget(label_widget, row, column)
             parameter_layout.addWidget(control, row, column + 1)
         parameter_layout.addWidget(self.extreme_size_check, 2, 4, 1, 2)
+        self.preset_description_label = QLabel()
+        self.preset_description_label.setWordWrap(True)
+        self.preset_description_label.setStyleSheet("color: #555;")
+        parameter_layout.addWidget(QLabel("速度说明"), 3, 0)
+        parameter_layout.addWidget(self.preset_description_label, 3, 1, 1, 5)
         parameter_layout.setColumnStretch(1, 1)
         parameter_layout.setColumnStretch(3, 1)
         parameter_layout.setColumnStretch(5, 1)
         root.addWidget(self.parameters_group)
+
+        self.advanced_group = QGroupBox("高级自定义与附加 FFmpeg 参数")
+        self.advanced_group.setCheckable(True)
+        self.advanced_group.setChecked(False)
+        advanced_layout = QGridLayout(self.advanced_group)
+        advanced_hint = QLabel(
+            "这里输入的是附加参数，不是完整命令。参数会按安全白名单解析为参数数组，"
+            "不能增加输入、映射、覆盖选项或输出路径。"
+        )
+        advanced_hint.setWordWrap(True)
+        self.manual_args_edit = QLineEdit()
+        self.manual_args_edit.setPlaceholderText('例如：-g 240 -tune film -metadata "comment=归档版"')
+        self.manual_args_edit.setMaxLength(2000)
+        self.manual_args_edit.textChanged.connect(self._manual_arguments_changed)
+        self.manual_args_button = QPushButton("可用参数…")
+        self.manual_args_button.clicked.connect(self._show_manual_arguments)
+        self.manual_args_status_label = QLabel("未添加附加参数")
+        self.manual_args_status_label.setWordWrap(True)
+        advanced_layout.addWidget(advanced_hint, 0, 0, 1, 3)
+        advanced_layout.addWidget(QLabel("附加参数"), 1, 0)
+        advanced_layout.addWidget(self.manual_args_edit, 1, 1)
+        advanced_layout.addWidget(self.manual_args_button, 1, 2)
+        advanced_layout.addWidget(self.manual_args_status_label, 2, 1, 1, 2)
+        advanced_layout.setColumnStretch(1, 1)
+        self.advanced_group.toggled.connect(self._advanced_toggled)
+        root.addWidget(self.advanced_group)
 
         action_row = QHBoxLayout()
         self.summary_label = QLabel("等待选择参数")
@@ -1130,6 +1180,15 @@ class MainWindow(QMainWindow):
 
     def _load_controls(self) -> None:
         self.directory_edit.setText(self.settings.last_directory)
+        profile_index = self.profile_combo.findData(self.settings.compression.profile_id)
+        self.profile_combo.setCurrentIndex(profile_index if profile_index >= 0 else 0)
+        loaded_profile = self.preset_catalog.combination(
+            str(self.profile_combo.currentData() or CUSTOM_PROFILE_ID)
+        )
+        self.profile_description_label.setText(
+            loaded_profile.description if loaded_profile else "组合预设不可用。"
+        )
+        self.manual_args_edit.setText(self.settings.compression.manual_ffmpeg_args)
         self.audio_combo.setCurrentIndex(
             max(0, self.audio_combo.findData(self.settings.compression.audio_mode))
         )
@@ -1155,6 +1214,10 @@ class MainWindow(QMainWindow):
         self.merge_language_edit.setText(self.settings.merge.language)
         self.merge_title_edit.setText(self.settings.merge.title_prefix)
         self.merge_output_edit.setText(self.settings.merge.output_directory)
+        self.advanced_group.setChecked(
+            self.settings.compression.profile_id == CUSTOM_PROFILE_ID
+            or bool(self.settings.compression.manual_ffmpeg_args.strip())
+        )
         self._extraction_format_changed()
         self._update_summary()
 
@@ -1180,6 +1243,8 @@ class MainWindow(QMainWindow):
 
     def dependencies_ready(self, toolchain: Toolchain) -> None:
         self.toolchain = toolchain
+        was_synchronizing = self._synchronizing_controls
+        self._synchronizing_controls = True
         self.encoder_combo.blockSignals(True)
         self.encoder_combo.clear()
         for encoder in toolchain.available_encoders:
@@ -1203,6 +1268,8 @@ class MainWindow(QMainWindow):
             self.append_log(toolchain.error)
         self.current_encoder = ""
         self.encoder_changed()
+        self._synchronizing_controls = was_synchronizing
+        self._sync_profile_availability()
         self._sync_buttons()
 
     def choose_ffmpeg_directory(self) -> None:
@@ -1389,15 +1456,192 @@ class MainWindow(QMainWindow):
             self._save_settings()
             self.append_log("推荐规则已更新，现有扫描结果已重新计算。")
 
+    def _profile_changed(self) -> None:
+        profile = self.preset_catalog.combination(
+            str(self.profile_combo.currentData() or CUSTOM_PROFILE_ID)
+        )
+        if profile is None:
+            self.profile_description_label.setText("组合预设不可用。")
+            return
+        self.profile_description_label.setText(profile.description)
+        if self._synchronizing_controls:
+            return
+        if profile.settings is None:
+            self.advanced_group.setChecked(True)
+        elif (
+            self.toolchain.ready
+            and profile.settings.encoder not in self.toolchain.available_encoders
+        ):
+            self.append_log(
+                f"组合预设“{profile.name}”需要当前不可用的编码器："
+                f"{profile.settings.encoder}。已切换到高级自定义。"
+            )
+            self._select_custom_profile()
+        else:
+            self._apply_combination_profile(profile)
+        self._update_summary()
+
+    def _apply_combination_profile(self, profile: CombinationPreset) -> None:
+        if profile.settings is None:
+            return
+        values = replace(profile.settings)
+        was_synchronizing = self._synchronizing_controls
+        self._synchronizing_controls = True
+        try:
+            encoder_index = self.encoder_combo.findData(values.encoder)
+            if encoder_index >= 0:
+                self.encoder_combo.setCurrentIndex(encoder_index)
+            self.quality_spin.setValue(values.quality)
+            preset_index = self.preset_combo.findData(values.preset)
+            if preset_index >= 0:
+                self.preset_combo.setCurrentIndex(preset_index)
+            self.audio_combo.setCurrentIndex(
+                max(0, self.audio_combo.findData(values.audio_mode))
+            )
+            self.audio_bitrate_spin.setValue(values.audio_bitrate_kbps)
+            self.container_combo.setCurrentIndex(
+                max(0, self.container_combo.findData(values.container))
+            )
+            self.max_dimension_spin.setValue(values.max_dimension)
+            self.extreme_size_check.setChecked(values.extreme_size)
+            self.saving_spin.setValue(values.min_saving_percent)
+            self.manual_args_edit.clear()
+            self.advanced_group.setChecked(False)
+            self.settings.compression = replace(values)
+            self.settings.qualities[values.encoder] = values.quality
+            self.settings.presets[values.encoder] = values.preset
+        finally:
+            self._synchronizing_controls = was_synchronizing
+        self.audio_bitrate_spin.setEnabled(values.audio_mode != "copy")
+        self._update_preset_description()
+        self._update_manual_arguments_status()
+
+    def _select_custom_profile(self) -> None:
+        index = self.profile_combo.findData(CUSTOM_PROFILE_ID)
+        if index >= 0 and self.profile_combo.currentIndex() != index:
+            self.profile_combo.setCurrentIndex(index)
+        elif index >= 0:
+            profile = self.preset_catalog.combination(CUSTOM_PROFILE_ID)
+            if profile:
+                self.profile_description_label.setText(profile.description)
+        self.advanced_group.setChecked(True)
+
+    def _sync_profile_availability(self) -> None:
+        available = set(self.toolchain.available_encoders)
+        for index in range(self.profile_combo.count()):
+            profile = self.preset_catalog.combination(
+                str(self.profile_combo.itemData(index))
+            )
+            required = profile.settings.encoder if profile and profile.settings else ""
+            enabled = not self.toolchain.ready or not required or required in available
+            item = self.profile_combo.model().item(index)
+            if item is not None:
+                item.setEnabled(enabled)
+                item.setToolTip(
+                    profile.description
+                    if enabled and profile
+                    else f"需要当前不可用的编码器：{required}"
+                )
+        current = self.preset_catalog.combination(
+            str(self.profile_combo.currentData() or CUSTOM_PROFILE_ID)
+        )
+        if (
+            self.toolchain.ready
+            and current
+            and current.settings
+            and current.settings.encoder not in available
+        ):
+            unavailable_name = current.name
+            required = current.settings.encoder
+            self._select_custom_profile()
+            self.append_log(
+                f"组合预设“{unavailable_name}”需要 {required}，当前不可用；"
+                "已保留可用参数并切换到高级自定义。"
+            )
+
+    def _advanced_toggled(self, checked: bool) -> None:
+        if checked and not self._synchronizing_controls:
+            self._select_custom_profile()
+
+    def _preset_changed(self) -> None:
+        self._update_preset_description()
+        self.parameters_changed()
+
+    def _update_preset_description(self) -> None:
+        if not hasattr(self, "preset_description_label"):
+            return
+        encoder = self.encoder_combo.currentData()
+        preset = self.preset_combo.currentData()
+        description = next(
+            (
+                item.description
+                for item in self.preset_catalog.presets_for_encoder(str(encoder or ""))
+                if item.value == preset
+            ),
+            "当前编码器没有可用的速度预设说明。",
+        )
+        self.preset_description_label.setText(description)
+
+    def _manual_arguments_changed(self, _text: str) -> None:
+        self._update_manual_arguments_status()
+        self.parameters_changed()
+
+    def _update_manual_arguments_status(self) -> None:
+        if not hasattr(self, "manual_args_status_label"):
+            return
+        value = self.manual_args_edit.text().strip()
+        if not value:
+            self.manual_args_status_label.setText("未添加附加参数")
+            self.manual_args_status_label.setStyleSheet("color: #555;")
+            return
+        try:
+            parsed = parse_manual_arguments(value, self.preset_catalog)
+        except PresetCatalogError as exc:
+            self.manual_args_status_label.setText(f"参数无效：{exc}")
+            self.manual_args_status_label.setStyleSheet("color: #b00020;")
+            return
+        option_count = sum(
+            1 for token in parsed if token in self.preset_catalog.manual_arguments
+        )
+        self.manual_args_status_label.setText(
+            f"校验通过：{option_count} 个安全附加参数"
+        )
+        self.manual_args_status_label.setStyleSheet("color: #166534;")
+
+    def _show_manual_arguments(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("可用的安全 FFmpeg 附加参数")
+        dialog.resize(820, 560)
+        layout = QVBoxLayout(dialog)
+        intro = QLabel(
+            "每个参数必须带前导短横线，并按说明提供值。输入会解析为参数数组，"
+            "不支持 -i、-map、-y、输出路径或完整 shell 命令。"
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        editor = QPlainTextEdit()
+        editor.setReadOnly(True)
+        lines = [
+            f"{item.option} <{item.value_hint}>\n    {item.description}"
+            for item in self.preset_catalog.manual_arguments.values()
+        ]
+        editor.setPlainText("\n\n".join(lines) or "预设文件未提供可用参数。")
+        layout.addWidget(editor, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
     def encoder_changed(self) -> None:
         new_encoder = self.encoder_combo.currentData()
         if not new_encoder:
             return
         if self.current_encoder:
             self.settings.qualities[self.current_encoder] = self.quality_spin.value()
-            current_preset = self.preset_combo.currentText()
+            current_preset = self.preset_combo.currentData()
             if current_preset:
-                self.settings.presets[self.current_encoder] = current_preset
+                self.settings.presets[self.current_encoder] = str(current_preset)
         self.current_encoder = new_encoder
         self.quality_label.setText("CRF" if new_encoder in SOFTWARE_ENCODERS else "CQ")
         self.quality_spin.blockSignals(True)
@@ -1407,34 +1651,35 @@ class MainWindow(QMainWindow):
         self.quality_spin.blockSignals(False)
         self.preset_combo.blockSignals(True)
         self.preset_combo.clear()
-        if new_encoder in SVT_AV1_ENCODERS:
-            presets = SVT_AV1_PRESET_ORDER
-        elif new_encoder in SOFTWARE_ENCODERS:
-            presets = SOFTWARE_PRESET_ORDER
-        else:
-            presets = NVENC_PRESET_ORDER
-        self.preset_combo.addItems(presets)
+        presets = self.preset_catalog.presets_for_encoder(str(new_encoder))
+        for item in presets:
+            self.preset_combo.addItem(item.value, item.value)
         preset = self.settings.presets.get(new_encoder, DEFAULT_PRESETS[new_encoder])
-        index = self.preset_combo.findText(preset)
+        index = self.preset_combo.findData(preset)
         self.preset_combo.setCurrentIndex(index if index >= 0 else 0)
         self.preset_combo.blockSignals(False)
+        self._update_preset_description()
         self.parameters_changed()
 
     def parameters_changed(self) -> None:
         self.audio_bitrate_spin.setEnabled(self.audio_combo.currentData() != "copy")
+        if self._controls_loaded and not self._synchronizing_controls:
+            self._select_custom_profile()
         self._update_summary()
 
     def current_compression_settings(self) -> CompressionSettings:
         return CompressionSettings(
             encoder=self.encoder_combo.currentData() or "libx265",
             quality=self.quality_spin.value(),
-            preset=self.preset_combo.currentText() or "medium",
+            preset=str(self.preset_combo.currentData() or "medium"),
             audio_mode=self.audio_combo.currentData() or "auto",
             audio_bitrate_kbps=self.audio_bitrate_spin.value(),
             container=self.container_combo.currentData() or "auto",
             max_dimension=self.max_dimension_spin.value(),
             extreme_size=self.extreme_size_check.isChecked(),
             min_saving_percent=self.saving_spin.value(),
+            profile_id=str(self.profile_combo.currentData() or CUSTOM_PROFILE_ID),
+            manual_ffmpeg_args=self.manual_args_edit.text().strip(),
         )
 
     def current_extraction_settings(self) -> AudioExtractionSettings:
@@ -1462,10 +1707,27 @@ class MainWindow(QMainWindow):
         quality_name = "CRF" if settings.encoder in SOFTWARE_ENCODERS else "CQ"
         dimension = str(settings.max_dimension) if settings.max_dimension else "保持"
         extreme = " · 极致体积（30 fps / 短边 720）" if settings.extreme_size else ""
+        profile = self.preset_catalog.combination(settings.profile_id)
+        profile_name = profile.name if profile else "未知方案"
+        manual_summary = ""
+        if settings.manual_ffmpeg_args:
+            try:
+                parsed = parse_manual_arguments(
+                    settings.manual_ffmpeg_args, self.preset_catalog
+                )
+                count = sum(
+                    1
+                    for token in parsed
+                    if token in self.preset_catalog.manual_arguments
+                )
+                manual_summary = f" · 附加参数 {count} 项"
+            except PresetCatalogError:
+                manual_summary = " · 附加参数有误"
         self.summary_label.setText(
-            f"{settings.encoder} · {quality_name} {settings.quality} · {settings.preset} · "
+            f"{profile_name} · {settings.encoder} · {quality_name} {settings.quality} · "
+            f"{settings.preset} · "
             f"音频 {settings.audio_mode} · 容器 {settings.container} · 长边 {dimension} · "
-            f"至少节省 {settings.min_saving_percent:.1f}%{extreme}"
+            f"至少节省 {settings.min_saving_percent:.1f}%{extreme}{manual_summary}"
         )
 
     def _store_controls(self) -> None:

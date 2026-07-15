@@ -58,6 +58,8 @@ def test_settings_round_trip_and_atomic_temp_cleanup(tmp_path: Path) -> None:
     settings.compression.quality = 32
     settings.compression.preset = "6"
     settings.compression.extreme_size = True
+    settings.compression.profile_id = "custom"
+    settings.compression.manual_ffmpeg_args = '-g 240 -metadata "comment=测试"'
     settings.extraction.output_format = "flac"
     settings.merge.title_prefix = "旁白-"
     save_settings(settings, path)
@@ -68,7 +70,20 @@ def test_settings_round_trip_and_atomic_temp_cleanup(tmp_path: Path) -> None:
     assert loaded.compression.quality == 32
     assert loaded.compression.preset == "6"
     assert loaded.compression.extreme_size is True
-    assert loaded.version == 3
+    assert loaded.compression.profile_id == "custom"
+    assert loaded.compression.manual_ffmpeg_args == '-g 240 -metadata "comment=测试"'
+    assert loaded.version == 4
     assert loaded.extraction.output_format == "flac"
     assert loaded.merge.title_prefix == "旁白-"
     assert not (tmp_path / "settings.json.tmp").exists()
+
+
+def test_legacy_compression_settings_migrate_to_custom_profile(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(
+        json.dumps({"version": 3, "compression": {"encoder": "libx264"}}),
+        encoding="utf-8",
+    )
+    loaded = load_settings(path)
+    assert loaded.version == 4
+    assert loaded.compression.profile_id == "custom"

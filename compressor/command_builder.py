@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 
 from .models import CompressionSettings, MediaInfo, OutputPlan
+from .presets import PresetCatalogError, load_preset_catalog, parse_manual_arguments
 
 
 X26X_ENCODERS = {"libx264", "libx265"}
@@ -12,19 +13,6 @@ SVT_AV1_ENCODERS = {"libsvtav1"}
 SOFTWARE_ENCODERS = X26X_ENCODERS | SVT_AV1_ENCODERS
 HARDWARE_ENCODERS = {"h264_nvenc", "hevc_nvenc"}
 SUPPORTED_ENCODERS = SOFTWARE_ENCODERS | HARDWARE_ENCODERS
-SOFTWARE_PRESETS = {
-    "ultrafast",
-    "superfast",
-    "veryfast",
-    "faster",
-    "fast",
-    "medium",
-    "slow",
-    "slower",
-    "veryslow",
-}
-SVT_AV1_PRESETS = {str(number) for number in range(14)}
-NVENC_PRESETS = {f"p{number}" for number in range(1, 8)}
 MP4_VIDEO_CODECS = {"h264", "hevc", "av1", "mpeg4", "mjpeg"}
 MP4_AUDIO_CODECS = {"aac", "mp3", "ac3", "eac3", "alac"}
 MP4_SUBTITLE_CODECS = {"mov_text"}
@@ -33,6 +21,13 @@ MP4_SOURCE_EXTENSIONS = {".mp4", ".m4v", ".mov"}
 
 class CommandBuildError(ValueError):
     pass
+
+
+def _validated_manual_arguments(settings: CompressionSettings) -> tuple[str, ...]:
+    try:
+        return parse_manual_arguments(settings.manual_ffmpeg_args)
+    except PresetCatalogError as exc:
+        raise CommandBuildError(f"附加 FFmpeg 参数无效：{exc}") from exc
 
 
 def _mp4_incompatibilities(media: MediaInfo) -> list[str]:
@@ -161,21 +156,21 @@ def validate_compression_settings(settings: CompressionSettings) -> None:
         raise CommandBuildError(f"不支持的编码器：{settings.encoder}")
     if not 18 <= settings.quality <= 35:
         raise CommandBuildError("质量数值必须在 18 到 35 之间。")
-    if settings.encoder in X26X_ENCODERS and settings.preset not in SOFTWARE_PRESETS:
-        raise CommandBuildError(f"软件编码预设无效：{settings.preset}")
-    if (
-        settings.encoder in SVT_AV1_ENCODERS
-        and settings.preset not in SVT_AV1_PRESETS
-    ):
-        raise CommandBuildError(f"SVT-AV1 预设无效：{settings.preset}")
-    if settings.encoder in HARDWARE_ENCODERS and settings.preset not in NVENC_PRESETS:
-        raise CommandBuildError(f"NVENC 预设无效：{settings.preset}")
+    allowed_presets = {
+        item.value for item in load_preset_catalog().presets_for_encoder(settings.encoder)
+    }
+    if settings.preset not in allowed_presets:
+        raise CommandBuildError(
+            f"{settings.encoder} 编码预设无效：{settings.preset}。"
+            "请在 presets.json 中维护可用预设。"
+        )
     if not 64 <= settings.audio_bitrate_kbps <= 512:
         raise CommandBuildError("AAC 码率必须在 64 到 512 kbps 之间。")
     if not 0 <= settings.max_dimension <= 8192:
         raise CommandBuildError("最大长边必须在 0 到 8192 之间。")
     if not 0 <= settings.min_saving_percent <= 95:
         raise CommandBuildError("最小节省比例必须在 0% 到 95% 之间。")
+    _validated_manual_arguments(settings)
 
 
 def build_ffmpeg_command(
@@ -253,6 +248,7 @@ def build_ffmpeg_command(
         if settings.encoder in {"libx265", "hevc_nvenc"}:
             command.extend(["-tag:v:0", "hvc1"])
         command.extend(["-movflags", "+faststart"])
+    command.extend(_validated_manual_arguments(settings))
     command.extend(["-progress", "pipe:1", "-nostats", str(temp_path)])
     return command
 

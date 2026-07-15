@@ -127,3 +127,31 @@ def test_changed_container_never_overwrites_existing_target(media_factory, tmp_p
     media = media_factory(source)
     with pytest.raises(CommandBuildError, match="拒绝覆盖"):
         plan_output(media, CompressionSettings())
+
+
+def test_safe_manual_arguments_are_inserted_before_progress_and_output(
+    media_factory, tmp_path: Path
+) -> None:
+    source = tmp_path / "manual args.mp4"
+    source.write_bytes(b"source")
+    media = media_factory(source)
+    settings = CompressionSettings(manual_ffmpeg_args="-g 240 -tune film")
+    plan = plan_output(media, settings, "fixed")
+    command = build_ffmpeg_command(media, settings, plan.temp_path, output_plan=plan)
+    assert command[command.index("-g") + 1] == "240"
+    assert command[command.index("-tune") + 1] == "film"
+    assert command.index("-g") < command.index("-progress")
+    assert command[-1] == str(plan.temp_path)
+
+
+@pytest.mark.parametrize("manual", ("-i evil.mp4", "-map 0", "-y", "out.mp4"))
+def test_structural_manual_arguments_are_rejected(
+    media_factory, tmp_path: Path, manual: str
+) -> None:
+    source = tmp_path / "blocked.mp4"
+    source.write_bytes(b"source")
+    media = media_factory(source)
+    settings = CompressionSettings(manual_ffmpeg_args=manual)
+    plan = plan_output(media, settings, "fixed")
+    with pytest.raises(CommandBuildError, match="附加 FFmpeg 参数无效"):
+        build_ffmpeg_command(media, settings, plan.temp_path, output_plan=plan)
