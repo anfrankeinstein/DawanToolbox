@@ -742,7 +742,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self.check_dependencies)
 
     def _build_ui(self) -> None:
-        self.setWindowTitle("视频与音频工具箱")
+        self.setWindowTitle("大丸工具箱")
         self.resize(1480, 860)
         central = QWidget()
         self.setCentralWidget(central)
@@ -2168,7 +2168,8 @@ class MainWindow(QMainWindow):
 
 def run_app() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("视频与音频工具箱")
+    app.setApplicationName("大丸工具箱")
+    app.setApplicationDisplayName("大丸工具箱")
     app.setStyle("Fusion")
     window = MainWindow()
 

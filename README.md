@@ -1,6 +1,6 @@
-# 视频与音频工具箱
+# 大丸工具箱
 
-一个面向 Windows 的本地媒体处理工具。窗口通过页签提供“视频压缩”“音频提取”“音轨合并”三项功能，全部使用 FFmpeg/FFprobe，耗时任务在后台线程中执行。
+大丸工具箱是一个面向 Windows 的本地媒体处理工具。窗口通过页签提供“视频压缩”“音频提取”“音轨合并”三项功能，全部使用 FFmpeg/FFprobe，耗时任务在后台线程中执行。
 
 工具将文件安全放在第一位：只有压缩完成、媒体验证通过且确实节省空间后，才会把原文件移动到同目录的 `待删除`，并把压缩文件放回原目录。失败、取消或输出不划算时不会移动原文件。
 
@@ -13,7 +13,8 @@
 安装 Python 依赖：
 
 ```powershell
-cd C:\Code\Trae\Compresser
+git clone https://github.com/anfrankeinstein/DawanToolbox.git
+cd DawanToolbox
 python -m pip install -r requirements.txt
 ```
 

@@ -1,4 +1,4 @@
-"""Windows 视频压缩工具的核心包。"""
+"""大丸工具箱的核心媒体处理包。"""
 
 from .command_builder import build_ffmpeg_command
 from .models import (

@@ -14,7 +14,7 @@ def main() -> int:
             root = tk.Tk()
             root.withdraw()
             messagebox.showerror(
-                "视频压缩助手无法启动",
+                "大丸工具箱无法启动",
                 f"缺少运行依赖：{exc}\n\n请在项目目录运行：\npip install -r requirements.txt",
             )
             root.destroy()

@@ -107,6 +107,7 @@ def test_main_window_dependency_state_and_encoder_mapping(
     qtbot.addWidget(window)
     window.show()
     qtbot.waitUntil(lambda: window.encoder_combo.count() == 5, timeout=3000)
+    assert window.windowTitle() == "大丸工具箱"
     assert "可用编码器" in window.dependency_label.text()
     assert isinstance(window.table.itemDelegateForColumn(0), HighContrastCheckDelegate)
     av1_index = window.encoder_combo.findData("libsvtav1")
